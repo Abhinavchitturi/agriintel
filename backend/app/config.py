@@ -21,11 +21,13 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.CORS_ORIGINS_STR.split(",") if o.strip()]
     
     GROQ_API_KEY: str = ""
-    GROQ_MODEL_FREE: str = "llama-3.1-8b-instant"
-    GROQ_MODEL_PRO: str = "llama-3.3-70b-versatile"
-    GROQ_MODEL_FASAL: str = "llama-3.3-70b-versatile"
+    # Llama 3.1 8B / 3.3 70B and Qwen 3.6 were retired from Groq's free and
+    # developer tiers in Aug/Sep 2026; these follow Groq's recommended replacements.
+    GROQ_MODEL_FREE: str = "openai/gpt-oss-20b"
+    GROQ_MODEL_PRO: str = "openai/gpt-oss-120b"
+    GROQ_MODEL_FASAL: str = "openai/gpt-oss-120b"
     GROQ_MODEL_VRIDDHI: str = "openai/gpt-oss-120b"
-    GROQ_MODEL_SAMRIDDHI: str = "qwen/qwen3.6-27b"
+    GROQ_MODEL_SAMRIDDHI: str = "qwen/qwen3.8-27b"
     GROQ_MAX_TOKENS: int = 4096
     GROQ_TEMPERATURE: float = 0.3
     

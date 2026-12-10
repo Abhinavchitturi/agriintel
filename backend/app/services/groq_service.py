@@ -1,7 +1,7 @@
 import logging
 import time
 from typing import Dict, Any, Optional, List
-from groq import AsyncGroq
+from groq import AsyncGroq, BadRequestError
 from dataclasses import dataclass
 
 from app.config import settings
@@ -14,6 +14,32 @@ def _get_pro_model_map() -> dict:
         "vriddhi":   settings.GROQ_MODEL_VRIDDHI,
         "samriddhi": settings.GROQ_MODEL_SAMRIDDHI,
     }
+
+
+# Groq retires models often (Llama 3.1 8B / 3.3 70B on 2026-08-16, Qwen 3.6 on
+# 2026-09-14). If a configured model is missing at startup, the first available
+# model from this list is used instead, so a retirement degrades one persona
+# rather than failing every chat.
+FALLBACK_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+
+# Persona -> reasoning effort for gpt-oss models. Same 120B model for Fasal and
+# Vriddhi; Vriddhi "thinks" much longer, which is its whole point.
+REASONING_EFFORT = {"free": "low", "fasal": "low", "vriddhi": "high", "samriddhi": "default"}
+
+# Answer-token budgets. Reasoning models spend completion tokens thinking before
+# they answer, so these are larger than the visible answer length; the prompts
+# still ask for short answers on the free tier.
+MAX_TOKENS = {"free": 1024, "fasal": 3000, "vriddhi": 8000, "samriddhi": 3000}
+
+
+def _request_options(model: str, tier: str) -> Dict[str, Any]:
+    """Model-family specific parameters: keep the reasoning out of the answer."""
+    if model.startswith("openai/gpt-oss"):
+        effort = REASONING_EFFORT.get(tier, "low")
+        return {"reasoning_effort": "low" if effort == "default" else effort, "include_reasoning": False}
+    if model.startswith("qwen/"):
+        return {"reasoning_format": "hidden"}
+    return {}
 
 
 @dataclass
@@ -102,6 +128,8 @@ class GroqService:
         self.model_free = settings.GROQ_MODEL_FREE
         self.model_pro = settings.GROQ_MODEL_PRO
         self.temperature = settings.GROQ_TEMPERATURE
+        # Tier -> Groq model id; verify_models() may replace retired entries.
+        self.models: Dict[str, str] = {"free": self.model_free, **_get_pro_model_map()}
 
         if not self.api_key:
             logger.warning("GROQ_API_KEY not set. Using mock responses.")
@@ -111,18 +139,27 @@ class GroqService:
             self.client = AsyncGroq(api_key=self.api_key, timeout=45.0, max_retries=1)
 
     async def verify_models(self) -> None:
-        """Log an error at startup if a configured model is no longer served by Groq."""
+        """At startup, swap any configured model Groq no longer serves for a fallback."""
         if not self.client:
             return
-        configured = {"free": self.model_free, "pro": self.model_pro, **_get_pro_model_map()}
         try:
             available = {m.id for m in (await self.client.models.list()).data}
         except Exception as exc:
             logger.warning("Could not verify Groq models: %s", exc)
             return
-        for tier, model_id in configured.items():
-            if model_id not in available:
-                logger.error("Groq model %r for tier %r is no longer available", model_id, tier)
+        for tier, model_id in list(self.models.items()):
+            if model_id in available:
+                continue
+            replacement = next((m for m in FALLBACK_MODELS if m in available), None)
+            if replacement:
+                logger.error(
+                    "Groq model %r for tier %r is no longer available; using %r. "
+                    "Update GROQ_MODEL_* to choose a permanent replacement.",
+                    model_id, tier, replacement,
+                )
+                self.models[tier] = replacement
+            else:
+                logger.error("Groq model %r for tier %r is unavailable and no fallback is served", model_id, tier)
 
     def _weather_already_mentioned(self, conversation_history: Optional[List[Dict[str, str]]]) -> bool:
         """Check if weather/temperature was already mentioned in prior assistant messages."""
@@ -152,14 +189,12 @@ class GroqService:
 
             is_pro = plan == "pro"
             system_prompt = PRO_SYSTEM_PROMPT if is_pro else FREE_SYSTEM_PROMPT
-            max_tokens = 1500 if is_pro else 200
-            pro_model_map = _get_pro_model_map()
-            if is_pro and model_id and model_id in pro_model_map:
-                model = pro_model_map[model_id]
-            elif is_pro:
-                model = self.model_pro
+            if is_pro:
+                tier = model_id if model_id in ("fasal", "vriddhi", "samriddhi") else "fasal"
             else:
-                model = self.model_free
+                tier = "free"
+            model = self.models.get(tier, self.model_pro if is_pro else self.model_free)
+            max_tokens = MAX_TOKENS[tier]
 
             messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
 
@@ -188,7 +223,7 @@ class GroqService:
 
             start_time = time.time()
 
-            completion = await self.client.chat.completions.create(
+            base = dict(
                 model=model,
                 messages=messages,
                 max_tokens=max_tokens,
@@ -196,11 +231,26 @@ class GroqService:
                 top_p=0.9,
                 stream=False,
             )
+            extra = _request_options(model, tier)
+            try:
+                completion = await self.client.chat.completions.create(**base, **extra)
+            except BadRequestError as e:
+                if not extra:
+                    raise
+                # A model that rejects a reasoning parameter should still answer.
+                logger.warning(f"Groq rejected options {list(extra)} for {model}: {e}; retrying without them")
+                completion = await self.client.chat.completions.create(**base)
 
             generation_time = (time.time() - start_time) * 1000
+            content = (completion.choices[0].message.content or "").strip()
+            if not content:
+                # Reasoning used the whole budget and no answer came out.
+                raise RuntimeError(
+                    f"Empty answer from {model} (finish_reason={completion.choices[0].finish_reason})"
+                )
 
             return GroqResponse(
-                content=completion.choices[0].message.content,
+                content=content,
                 model=completion.model,
                 usage={
                     "prompt_tokens": completion.usage.prompt_tokens,

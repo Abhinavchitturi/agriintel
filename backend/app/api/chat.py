@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import time
 import httpx
+import groq
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -204,6 +205,18 @@ async def chat_query(request: ChatRequest, http_request: Request):
         logger.info(f"Query processed in {total_time:.3f}s | plan={effective_plan} | chunks={chunks_used}")
         return response
 
+    except groq.AuthenticationError as e:
+        logger.error(f"Groq rejected the API key: {e}")
+        raise HTTPException(status_code=503, detail="AI provider rejected the API key (check GROQ_API_KEY)")
+    except groq.NotFoundError as e:
+        logger.error(f"Groq model not found: {e}")
+        raise HTTPException(status_code=503, detail="AI model unavailable (retired by Groq? check GROQ_MODEL_*)")
+    except groq.RateLimitError as e:
+        logger.warning(f"Groq rate limit: {e}")
+        raise HTTPException(status_code=429, detail="AI provider is busy. Please try again in a minute.")
+    except (groq.APITimeoutError, groq.APIConnectionError) as e:
+        logger.warning(f"Groq unreachable: {e}")
+        raise HTTPException(status_code=504, detail="AI provider timed out. Please try again.")
     except Exception as e:
         logger.error(f"Chat query error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Query processing failed")
@@ -239,12 +252,7 @@ async def simple_chat(request: SimpleChatRequest, http_request: Request):
 
 
 @router.get("/models")
-async def list_models():
-    return {
-        "models": [
-            {"id": "llama-3.3-70b-versatile", "name": "Llama 3.3 70B Versatile", "recommended": True},
-            {"id": "llama-3.1-8b-instant", "name": "Llama 3.1 8B Instant", "fast": True},
-            {"id": "mixtral-8x7b-32768", "name": "Mixtral 8x7B"},
-        ],
-        "default": "llama-3.3-70b-versatile",
-    }
+async def list_models(http_request: Request):
+    """Persona -> Groq model actually in use (after any startup fallback)."""
+    models = getattr(http_request.app.state.groq_service, "models", {})
+    return {"models": [{"persona": tier, "id": model_id} for tier, model_id in models.items()]}

@@ -7,14 +7,15 @@ export interface AgriModel {
   resetHours: number
   badge: string
   badgeColor: string
-  /** True if the model accepts image input. Currently only Samriddhi (Qwen 3.6). */
+  /** True if the model accepts image input. Currently only Samriddhi (Qwen 3.8). */
   supportsImages?: boolean
 }
 
 export const FREE_MODEL: AgriModel = {
   id: "kisan",
   name: "AgriIntel Kisan",
-  groqId: "llama-3.1-8b-instant",
+  // was llama-3.1-8b-instant — retired from Groq's free tier 2026-08-16.
+  groqId: "openai/gpt-oss-20b",
   tagline: "Essential farming assistant",
   requestLimit: 20,
   resetHours: 6,
@@ -32,7 +33,9 @@ export const PRO_MODELS: AgriModel[] = [
   {
     id: "fasal",
     name: "AgriIntel Fasal",
-    groqId: "llama-3.3-70b-versatile",
+    // was llama-3.3-70b-versatile — retired 2026-08-16. Same model as Vriddhi
+    // with low reasoning effort, so it stays fast.
+    groqId: "openai/gpt-oss-120b",
     tagline: "Fast & accurate for everyday queries",
     requestLimit: 200,
     resetHours: 3,
@@ -42,8 +45,7 @@ export const PRO_MODELS: AgriModel[] = [
   {
     id: "vriddhi",
     name: "AgriIntel Vriddhi",
-    // was deepseek-r1-distill-llama-70b — removed from Groq.
-    // gpt-oss-120b also advertises `reasoning` support, so it is a like-for-like swap.
+    // gpt-oss-120b with high reasoning effort (backend: REASONING_EFFORT).
     groqId: "openai/gpt-oss-120b",
     tagline: "Deep reasoning for complex crop & soil analysis",
     requestLimit: 60,
@@ -54,9 +56,10 @@ export const PRO_MODELS: AgriModel[] = [
   {
     id: "samriddhi",
     name: "AgriIntel Samriddhi",
-    // was llama-3.1-70b-versatile — removed from Groq.
-    // Qwen 3.6 is the only chat model in the account accepting image input.
-    groqId: "qwen/qwen3.6-27b",
+    // was qwen/qwen3.6-27b — retired 2026-09-14; Qwen 3.8 is Groq's named
+    // replacement (multimodal, preview). Backend falls back to gpt-oss-120b
+    // automatically if Groq withdraws it.
+    groqId: "qwen/qwen3.8-27b",
     tagline: "Photograph an affected crop for visual diagnosis",
     requestLimit: 30,
     resetHours: 3,
