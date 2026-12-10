@@ -568,7 +568,7 @@ export default function HomePage() {
               },
               {
                 name: "Pro",
-                price: "₹299",
+                price: "₹99",
                 period: "per month",
                 planKey: "pro",
                 description: "For serious farmers who want complete, expert-level structured guidance.",

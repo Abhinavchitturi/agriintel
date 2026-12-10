@@ -27,12 +27,12 @@ def test_cors_origins_strips_whitespace():
 
 def test_groq_free_model():
     s = Settings()
-    assert s.GROQ_MODEL_FREE == "llama-3.1-8b-instant"
+    assert s.GROQ_MODEL_FREE == "openai/gpt-oss-20b"
 
 
 def test_groq_pro_model():
     s = Settings()
-    assert s.GROQ_MODEL_PRO == "llama-3.3-70b-versatile"
+    assert s.GROQ_MODEL_PRO == "openai/gpt-oss-120b"
 
 
 def test_secret_key_is_not_placeholder():

@@ -22,13 +22,15 @@ All chat models are served through the [Groq](https://groq.com) API. AgriIntel w
 
 | Tier | Persona | Groq model | Purpose | Requests | Reset |
 |------|---------|-----------|---------|----------|-------|
-| Free | **AgriIntel Kisan** ("farmer") | `llama-3.1-8b-instant` | Essential, low-latency farming assistant; short plain-text answers | 20 | 6h |
-| Pro — Standard | **AgriIntel Fasal** ("harvest") | `llama-3.3-70b-versatile` | Fast and accurate for everyday queries | 200 | 3h |
-| Pro — Advanced | **AgriIntel Vriddhi** ("growth") | `openai/gpt-oss-120b` | Deep reasoning for complex crop and soil analysis | 60 | 3h |
-| Pro — Elite | **AgriIntel Samriddhi** ("prosperity") | `qwen/qwen3.6-27b` | Multimodal — send a photo of an affected crop for visual diagnosis | 30 | 3h |
+| Free | **AgriIntel Kisan** ("farmer") | `openai/gpt-oss-20b` (low reasoning) | Essential, low-latency farming assistant; short plain-text answers | 20 | 6h |
+| Pro — Standard | **AgriIntel Fasal** ("harvest") | `openai/gpt-oss-120b` (low reasoning) | Fast and accurate for everyday queries | 200 | 3h |
+| Pro — Advanced | **AgriIntel Vriddhi** ("growth") | `openai/gpt-oss-120b` (high reasoning) | Deep reasoning for complex crop and soil analysis | 60 | 3h |
+| Pro — Elite | **AgriIntel Samriddhi** ("prosperity") | `qwen/qwen3.8-27b` (preview) | Multimodal model; image upload is not built yet | 30 | 3h |
 
 Each tier adds a capability rather than just parameter count: speed -> accuracy ->
-reasoning -> vision.
+reasoning -> vision. Llama 3.1 8B, Llama 3.3 70B and Qwen 3.6 were retired from Groq's
+free and developer tiers in Aug/Sep 2026; at startup the backend checks Groq's model list
+and swaps any retired model for `openai/gpt-oss-120b` (logged as an error) so chat keeps working.
 
 Additional models used outside the chat endpoint:
 
@@ -115,11 +117,11 @@ The in-app "Upgrade to Pro" flow (`components/PaymentModal.tsx`) is a self-conta
 5. **Create `backend/.env`**:
    ```
    GROQ_API_KEY=your-groq-key
-   GROQ_MODEL_FREE=llama-3.1-8b-instant
-   GROQ_MODEL_PRO=llama-3.3-70b-versatile
-   GROQ_MODEL_FASAL=llama-3.3-70b-versatile
+   GROQ_MODEL_FREE=openai/gpt-oss-20b
+   GROQ_MODEL_PRO=openai/gpt-oss-120b
+   GROQ_MODEL_FASAL=openai/gpt-oss-120b
    GROQ_MODEL_VRIDDHI=openai/gpt-oss-120b
-   GROQ_MODEL_SAMRIDDHI=qwen/qwen3.6-27b
+   GROQ_MODEL_SAMRIDDHI=qwen/qwen3.8-27b
    WEATHER_API_KEY=your-openweathermap-key
    SUPABASE_URL=https://your-project.supabase.co
    SUPABASE_SERVICE_ROLE_KEY=your-service-role-key

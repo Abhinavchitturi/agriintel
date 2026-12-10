@@ -8,7 +8,7 @@ describe("getModelById", () => {
   it("returns the fasal pro model", () => {
     const m = getModelById("fasal")
     expect(m.id).toBe("fasal")
-    expect(m.groqId).toBe("llama-3.3-70b-versatile")
+    expect(m.groqId).toBe("openai/gpt-oss-120b")
     expect(m.requestLimit).toBe(200)
     expect(m.resetHours).toBe(3)
   })

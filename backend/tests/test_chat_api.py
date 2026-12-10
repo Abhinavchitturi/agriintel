@@ -161,3 +161,14 @@ class TestProEnforcement:
         kwargs = mock_groq_service.agricultural_query.call_args.kwargs
         assert kwargs["plan"] == "pro"
         assert kwargs["model_id"] == "vriddhi"
+
+
+class TestGroqErrorMapping:
+    def test_retired_model_returns_503_with_reason(self, client, mock_groq_service):
+        import httpx, groq
+        err = groq.NotFoundError("model_not_found",
+            response=httpx.Response(404, request=httpx.Request("POST", "http://x")), body=None)
+        mock_groq_service.agricultural_query = AsyncMock(side_effect=err)
+        resp = client.post("/api/chat/", json={"query": "wheat schedule please", "plan": "free"})
+        assert resp.status_code == 503
+        assert "model unavailable" in resp.json()["detail"]

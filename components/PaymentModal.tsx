@@ -143,7 +143,7 @@ export default function PaymentModal({ isOpen, onClose, onSuccess, userId }: Pay
                   <h2 className="font-display text-lg font-bold text-gray-900 dark:text-white">
                     Upgrade to Pro
                   </h2>
-                  <p className="text-sm text-gray-500 dark:text-gray-400">₹299 / month · Cancel anytime</p>
+                  <p className="text-sm text-gray-500 dark:text-gray-400">₹99 / month · Cancel anytime</p>
                 </div>
                 {!isProcessing && (
                   <button
@@ -271,7 +271,7 @@ export default function PaymentModal({ isOpen, onClose, onSuccess, userId }: Pay
                       ) : (
                         <span className="flex items-center gap-2">
                           <Lock className="w-4 h-4" />
-                          Pay ₹299 / month
+                          Pay ₹99 / month
                         </span>
                       )}
                     </Button>
