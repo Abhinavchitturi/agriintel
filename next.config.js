@@ -10,12 +10,19 @@ const nextConfig = {
     formats: ['image/avif', 'image/webp'],
   },
   async rewrites() {
-    return [
+    const rules = [
       {
         source: '/api/backend/:path*',
-        destination: 'http://localhost:8000/:path*',
+        destination: `${process.env.BACKEND_URL || 'http://localhost:8000'}/:path*`,
       },
     ]
+    // Proxy Supabase through our own domain: *.supabase.co is blocked by ISPs in
+    // India, so the browser must never call it directly. See lib/supabase.ts.
+    const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '')
+    if (supabaseUrl) {
+      rules.push({ source: '/supabase/:path*', destination: `${supabaseUrl}/:path*` })
+    }
+    return rules
   },
   webpack: (config, { isServer }) => {
     if (!isServer) {

@@ -5,7 +5,8 @@ import { useState, useEffect, useRef } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { Sparkles, Zap, Leaf, Shield, ArrowRight, ChevronDown, Globe, Bot, TrendingUp, Target, Layers, LogOut, MessageSquare, Play, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { getCurrentUser, signOut as authSignOut, type User } from "@/lib/auth"
+import { getCurrentProfile, dbSignOut } from "@/lib/db/auth"
+import type { Profile as User } from "@/lib/supabase"
 
 const features = [
   {
@@ -97,7 +98,7 @@ export default function HomePage() {
   const [demoStep, setDemoStep] = useState(0)
 
   useEffect(() => {
-    setUser(getCurrentUser())
+    getCurrentProfile().then(setUser).catch(() => setUser(null))
   }, [])
 
   useEffect(() => {
@@ -118,8 +119,8 @@ export default function HomePage() {
     return () => timers.forEach(clearTimeout)
   }, [showDemo])
 
-  const handleSignOut = () => {
-    authSignOut()
+  const handleSignOut = async () => {
+    await dbSignOut()
     setUser(null)
     setShowProfileMenu(false)
   }

@@ -16,7 +16,7 @@ describe("getModelById", () => {
   it("returns the vriddhi model", () => {
     const m = getModelById("vriddhi")
     expect(m.id).toBe("vriddhi")
-    expect(m.groqId).toBe("deepseek-r1-distill-llama-70b")
+    expect(m.groqId).toBe("openai/gpt-oss-120b")
   })
 
   it("returns the samriddhi model", () => {
@@ -25,8 +25,9 @@ describe("getModelById", () => {
     expect(m.requestLimit).toBe(30)
   })
 
-  it("falls back to first pro model for unknown id", () => {
-    expect(getModelById("nonexistent")).toBe(PRO_MODELS[0])
+  // Unknown ids fall back to the free model so a bad id never grants a Pro model.
+  it("falls back to the free model for unknown id", () => {
+    expect(getModelById("nonexistent")).toBe(FREE_MODEL)
   })
 
   it("free model has correct limits", () => {

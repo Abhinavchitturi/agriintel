@@ -1,8 +1,7 @@
-import asyncio
 import logging
 import time
 from typing import Dict, Any, Optional, List
-from groq import Groq
+from groq import AsyncGroq
 from dataclasses import dataclass
 
 from app.config import settings
@@ -85,10 +84,16 @@ CONVERSATION CONTEXT: Use the full conversation history. If a location was menti
 
 LOCATION RULE: If no location appears anywhere in the current message OR conversation history, ask once before answering crop recommendations: "Which specific state or district are you farming in? I'll give you precise, location-tailored recommendations." Then wait.
 
-Language: Respond in the same language as the user's query (hi, te, ta, kn, mr, pa, or).
+Language: Respond in the language requested at the end of the user message; if none is requested, use the language of the query.
 
 CLOSING RULE: Never end with generic disclaimers like "consult local experts", "monitor conditions regularly", or "adjust the plan accordingly." The user is talking to an AI advisor for ongoing guidance — if follow-up is needed, end with a specific, actionable prompt like "Let me know when you reach the flowering stage and I'll update this plan" or "Ask me if you notice any unusual leaf color or pest signs."
 """
+
+
+LANGUAGE_NAMES = {
+    "en": "English", "hi": "Hindi", "te": "Telugu", "ta": "Tamil", "kn": "Kannada",
+    "mr": "Marathi", "pa": "Punjabi", "or": "Odia",
+}
 
 
 class GroqService:
@@ -102,7 +107,22 @@ class GroqService:
             logger.warning("GROQ_API_KEY not set. Using mock responses.")
             self.client = None
         else:
-            self.client = Groq(api_key=self.api_key)
+            # Async client: no worker thread per request, real connection pooling.
+            self.client = AsyncGroq(api_key=self.api_key, timeout=45.0, max_retries=1)
+
+    async def verify_models(self) -> None:
+        """Log an error at startup if a configured model is no longer served by Groq."""
+        if not self.client:
+            return
+        configured = {"free": self.model_free, "pro": self.model_pro, **_get_pro_model_map()}
+        try:
+            available = {m.id for m in (await self.client.models.list()).data}
+        except Exception as exc:
+            logger.warning("Could not verify Groq models: %s", exc)
+            return
+        for tier, model_id in configured.items():
+            if model_id not in available:
+                logger.error("Groq model %r for tier %r is no longer available", model_id, tier)
 
     def _weather_already_mentioned(self, conversation_history: Optional[List[Dict[str, str]]]) -> bool:
         """Check if weather/temperature was already mentioned in prior assistant messages."""
@@ -162,13 +182,13 @@ class GroqService:
                 weather_data=weather_data if is_pro else free_weather,
                 plan=plan,
                 weather_already_shown=weather_repeated,
+                language=language,
             )
             messages.append({"role": "user", "content": user_content})
 
             start_time = time.time()
 
-            completion = await asyncio.to_thread(
-                self.client.chat.completions.create,
+            completion = await self.client.chat.completions.create(
                 model=model,
                 messages=messages,
                 max_tokens=max_tokens,
@@ -203,6 +223,7 @@ class GroqService:
         weather_data: Optional[Dict] = None,
         plan: str = "free",
         weather_already_shown: bool = False,
+        language: str = "en",
     ) -> str:
         parts = [f"User Query: {query}"]
 
@@ -247,6 +268,16 @@ class GroqService:
                 "Do not repeat info already given in the conversation. "
                 "If the user asks about a Pro feature (7-day forecast, NPK schedule, pest alerts, stage plans), "
                 "briefly acknowledge the limit and end with: 'For [feature], upgrade to Pro.'"
+            )
+
+        # The language picker used to be ignored: the model just mirrored the
+        # language the user typed in. Tell it explicitly, in native script.
+        lang_name = LANGUAGE_NAMES.get(language)
+        if lang_name and language != "en":
+            parts.append(
+                f"\nRespond entirely in {lang_name}, using {lang_name} script, even if the "
+                f"question above is written in English. Keep crop names, units and "
+                f"numbers easy to read."
             )
 
         return "\n".join(parts)
@@ -313,18 +344,5 @@ class GroqService:
             latency_ms=150.0 if plan == "free" else 450.0,
         )
 
-# backend/app/services/groq_service.py
-import logging
-log = logging.getLogger(__name__)
 
-async def verify_models(client, configured: dict[str, str]) -> None:
-    """Warn at startup if any configured model is no longer served by Groq."""
-    try:
-        available = {m.id for m in (await client.models.list()).data}
-    except Exception as exc:
-        log.warning("Could not verify Groq models: %s", exc)
-        return
-    for tier, model_id in configured.items():
-        if model_id not in available:
-            log.error("Groq model %r for tier %r is no longer available", model_id, tier)
 groq_service = GroqService()

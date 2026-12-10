@@ -1,7 +1,7 @@
 # AgriIntel — AI-Powered Agricultural Assistant
 
 **Live:** [https://agriintel-phi.vercel.app](https://agriintel-phi.vercel.app)
-**Backend API:** [https://agriintel-production-935f.up.railway.app](https://agriintel-production-935f.up.railway.app)
+**Backend API:** Render free tier (see [Deployment](#deployment))
 
 An AI chat assistant for Indian farmers, powered by Groq-hosted LLMs (Llama 3.x and DeepSeek-R1) with real-time weather integration, RAG-backed agronomy answers, and 8-language support.
 
@@ -34,17 +34,17 @@ Additional models used outside the chat endpoint:
 
 | Purpose | Model | Where |
 |---------|-------|-------|
-| RAG embeddings (semantic search over the crop knowledge base) | `sentence-transformers/all-MiniLM-L6-v2` | `backend/app/services/rag_service.py` — indexed with FAISS (`IndexFlatIP`, cosine similarity) |
+| RAG embeddings (semantic search over the crop knowledge base) | `sentence-transformers/all-MiniLM-L6-v2` via fastembed (ONNX) | `backend/app/services/rag_service.py` — exact cosine search in numpy; index built into the Docker image |
 
 Free-tier responses are short plain text (max ~200 tokens, temperature 0.3). Pro responses are structured Markdown (headings, tables, checklists) up to 1500 tokens, optionally grounded with RAG context and full 7-day weather forecasts. If `GROQ_API_KEY` is not set, the backend falls back to deterministic mock responses so the app still runs end-to-end for local development.
 
 ## Tech Stack
 
 - **Frontend**: Next.js 16, React 18, TypeScript, Tailwind CSS, Framer Motion, Radix UI, react-markdown, Supabase JS
-- **Backend**: FastAPI, Python 3.10+, Groq SDK, Sentence-Transformers, FAISS, pandas/numpy
+- **Backend**: FastAPI, Python 3.10+, Groq SDK, fastembed (ONNX embeddings), numpy
 - **Database**: Supabase (Postgres + Auth + Row-Level Security)
 - **Weather**: OpenWeatherMap API
-- **Deployment**: Vercel (frontend), Railway (backend), Docker Compose (local full-stack)
+- **Deployment**: Vercel (frontend), Render free tier (backend), Docker Compose (local full-stack)
 - **Testing**: Jest + ts-jest (frontend), pytest + pytest-asyncio (backend)
 
 ## Project Structure
@@ -94,14 +94,22 @@ The in-app "Upgrade to Pro" flow (`components/PaymentModal.tsx`) is a self-conta
    BACKEND_URL=http://localhost:8000
    ```
 
-3. **Set up the database** — run `supabase/schema.sql` in your Supabase SQL editor.
+3. **Set up the database** — run `supabase/schema.sql` in your Supabase SQL editor on a new
+   project. For an existing database, run only `supabase/migrations_2026_12_increment_usage.sql`.
+
+   Then in **Authentication → Email Templates → Confirm signup**, change the link to
+   ```
+   {{ .SiteURL }}/auth/confirmed?token_hash={{ .TokenHash }}&type=email
+   ```
+   and set **Authentication → URL Configuration → Site URL** to your deployed URL.
+   The default link points at `<ref>.supabase.co`, which Indian ISPs block (see below).
 
 4. **Install backend**
    ```bash
    cd backend
    python -m venv venv
    venv\Scripts\activate   # Windows
-   pip install -r requirements.txt
+   pip install -r requirements-dev.txt
    ```
 
 5. **Create `backend/.env`**:
@@ -110,8 +118,8 @@ The in-app "Upgrade to Pro" flow (`components/PaymentModal.tsx`) is a self-conta
    GROQ_MODEL_FREE=llama-3.1-8b-instant
    GROQ_MODEL_PRO=llama-3.3-70b-versatile
    GROQ_MODEL_FASAL=llama-3.3-70b-versatile
-   GROQ_MODEL_VRIDDHI=deepseek-r1-distill-llama-70b
-   GROQ_MODEL_SAMRIDDHI=llama-3.1-70b-versatile
+   GROQ_MODEL_VRIDDHI=openai/gpt-oss-120b
+   GROQ_MODEL_SAMRIDDHI=qwen/qwen3.6-27b
    WEATHER_API_KEY=your-openweathermap-key
    SUPABASE_URL=https://your-project.supabase.co
    SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
@@ -166,6 +174,12 @@ User data isolation is enforced by Postgres RLS policies rather than `WHERE user
 in application code. An application-level check fails open if a query is written incorrectly; an
 RLS policy fails closed, and the guarantee holds even for requests that bypass the API entirely.
 
+### The browser never talks to supabase.co directly
+`*.supabase.co` is blocked by Indian ISPs under a MeitY order (their DNS returns a block
+page), so sign-in, sign-up and every query failed for users in India. The browser client in
+`lib/supabase.ts` points at `/supabase` on our own origin, and `next.config.js` rewrites that
+to the real project server-side. Set `NEXT_PUBLIC_SUPABASE_DIRECT=true` to bypass the proxy.
+
 ### Free and Pro responses are shaped differently on purpose
 Free responses are capped near 200 tokens of plain text at temperature 0.3 — a farmer on a slow
 connection wants a short, direct answer. Pro responses run to 1500 tokens of structured Markdown
@@ -174,10 +188,15 @@ with RAG grounding and full weather context, where the added latency buys real d
 ## Deployment
 
 - **Frontend** → [Vercel](https://vercel.com) (import GitHub repo, add env vars)
-- **Backend** → [Railway](https://railway.app) (connect repo, set root to `backend/`, add env vars)
-- A GitHub Actions workflow (`.github/workflows/keep-alive.yml`) runs twice weekly. It queries
-  Supabase to stop the free-tier project being paused after 7 days of database inactivity, and
-  pings the Railway backend to keep it warm.
+- **Backend** → [Render](https://render.com) free tier via `render.yaml`: New → Blueprint →
+  pick this repo, then enter `GROQ_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and `WEATHER_API_KEY`.
+  Set Vercel's `BACKEND_URL` to the service URL. The process runs at ~300 MB (512 MB limit):
+  embeddings use fastembed/ONNX instead of PyTorch for exactly this reason.
+- `.github/workflows/keep-alive.yml` runs twice weekly so the free Supabase project is never
+  paused for inactivity, and re-enables itself so GitHub cannot disable it.
+- `.github/workflows/keep-warm.yml` pings the backend every 10 minutes so the Render instance
+  does not sleep (750 free hours/month covers one always-on service). Set the repository
+  variable `BACKEND_URL` to the Render URL.
 
 ## API Endpoints
 

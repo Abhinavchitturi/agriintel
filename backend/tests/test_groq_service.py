@@ -20,7 +20,7 @@ def groq_with_key():
         mock_settings.GROQ_MODEL_FREE = "llama-3.1-8b-instant"
         mock_settings.GROQ_MODEL_PRO = "llama-3.3-70b-versatile"
         mock_settings.GROQ_TEMPERATURE = 0.3
-        with patch("app.services.groq_service.Groq"):
+        with patch("app.services.groq_service.AsyncGroq"):
             yield GroqService()
 
 
@@ -75,3 +75,15 @@ class TestMockResponse:
         assert response.content
         assert response.model
         assert response.latency_ms >= 0
+
+
+class TestLanguageInstruction:
+    def test_non_english_adds_explicit_instruction(self):
+        from app.services.groq_service import GroqService
+        msg = GroqService._build_user_message(None, query="Best crop for Punjab?", language="hi")
+        assert "Respond entirely in Hindi" in msg
+
+    def test_english_adds_no_instruction(self):
+        from app.services.groq_service import GroqService
+        msg = GroqService._build_user_message(None, query="Best crop for Punjab?", language="en")
+        assert "Respond entirely" not in msg

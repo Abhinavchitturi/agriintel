@@ -21,6 +21,9 @@ on:
     - cron: '0 6 * * 1,4'
   workflow_dispatch:   # adds a manual "Run workflow" button
 
+permissions:
+  actions: write   # lets the last step keep this workflow enabled
+
 jobs:
   ping:
     runs-on: ubuntu-latest
@@ -55,12 +58,21 @@ jobs:
 
           echo "Supabase ping OK."
 
-      - name: Wake Railway backend
-        # Railway free-tier services can sleep independently of Supabase.
+      - name: Wake backend
+        # The backend (Render free tier) can sleep independently of Supabase.
         # Non-blocking: if the backend is down we still want the DB ping to count.
         continue-on-error: true
         run: |
-          curl -sS -f --max-time 60 \
-            https://agriintel-production-935f.up.railway.app/api/health \
+          curl -sS -f --max-time 90 \
+            "${{ vars.BACKEND_URL || 'https://agriintel-api.onrender.com' }}/api/health" \
             && echo "Backend awake." \
             || echo "Backend did not respond (Supabase ping above still succeeded)."
+
+      - name: Keep this workflow from being auto-disabled
+        # GitHub disables scheduled workflows after 60 days without repo
+        # activity (this one was disabled on that basis after 28 Sep 2026).
+        # Re-enabling via the API resets that timer.
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keep-alive.yml/enable"

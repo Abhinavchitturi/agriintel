@@ -33,11 +33,13 @@ class Settings(BaseSettings):
     WEATHER_BASE_URL: str = "https://api.openweathermap.org/data/2.5"
     
     RAG_EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
-    RAG_INDEX_PATH: str = "./data/faiss_index"
+    RAG_INDEX_PATH: str = "./data/embeddings.npy"
     RAG_CHUNKS_PATH: str = "./data/chunks.csv"
     RAG_METADATA_PATH: str = "./data/metadata.json"
     RAG_TOP_K: int = 5
-    RAG_SIMILARITY_THRESHOLD: float = 0.7
+    # all-MiniLM-L6-v2 cosine scores for relevant passages are usually 0.3-0.6;
+    # 0.7 filtered out almost everything, so RAG rarely contributed context.
+    RAG_SIMILARITY_THRESHOLD: float = 0.35
     
     DATABASE_URL: Optional[str] = None
 

@@ -55,7 +55,7 @@ export async function getProfile(userId: string): Promise<Profile | null> {
     .from("profiles")
     .select("id, email, name, plan")
     .eq("id", userId)
-    .single()
+    .maybeSingle()
   return data ?? null
 }
 
