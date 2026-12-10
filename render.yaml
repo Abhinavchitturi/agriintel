@@ -1,0 +1,28 @@
+# Render Blueprint — free backend for AgriIntel.
+# Render dashboard -> New -> Blueprint -> pick this repo. Secrets marked
+# `sync: false` are entered in the dashboard, never committed.
+services:
+  - type: web
+    name: agriintel-api
+    runtime: docker
+    plan: free
+    region: singapore          # closest Render region to India
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: CORS_ORIGINS_STR
+        value: https://agriintel-phi.vercel.app
+      - key: SUPABASE_URL
+        value: https://nbxeidmlfovnqaxzpgfs.supabase.co
+      - key: GROQ_API_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: WEATHER_API_KEY
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 
 const BACKEND_URL = (process.env.BACKEND_URL || "http://localhost:8000").replace(/\/+$/, "")
 
-// Railway cold starts plus a reasoning model can take a while; give the
+// Backend cold starts plus a reasoning model can take a while; give the
 // function room, but stop before the platform kills it so the user gets a
 // clear error instead of a hung request.
 export const maxDuration = 60

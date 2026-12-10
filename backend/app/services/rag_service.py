@@ -1,4 +1,5 @@
 import asyncio
+import csv
 import os
 import json
 import logging
@@ -7,19 +8,68 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import numpy as np
-import pandas as pd
-# sentence_transformers (torch) and faiss take ~20s to import on a cold
-# container; they are imported lazily inside the background warm-up thread so
-# the API starts serving immediately.
-faiss = None  # set by _import_heavy()
+# Embeddings run on fastembed (ONNX Runtime) rather than sentence-transformers:
+# same all-MiniLM-L6-v2 model, but no PyTorch, so the backend fits in a 512 MB
+# free-tier instance and the image is ~1 GB smaller. Imported lazily inside the
+# background warm-up thread so the API starts serving immediately.
 
 
-def _import_heavy():
-    global faiss
-    import faiss as _faiss
-    from sentence_transformers import SentenceTransformer
-    faiss = _faiss
-    return SentenceTransformer
+class _FlatIP:
+    """Exact inner-product search over L2-normalised vectors (cosine similarity).
+
+    Replaces faiss.IndexFlatIP: the knowledge base is a few dozen chunks, so a
+    numpy dot product is just as fast and saves ~60 MB of RAM and a dependency.
+    """
+
+    def __init__(self, vectors: np.ndarray):
+        self.vectors = _normalize(vectors)
+
+    @property
+    def ntotal(self) -> int:
+        return len(self.vectors)
+
+    def search(self, query: np.ndarray, k: int):
+        scores = _normalize(query) @ self.vectors.T
+        k = min(k, self.vectors.shape[0])
+        idx = np.argsort(-scores, axis=1)[:, :k]
+        return np.take_along_axis(scores, idx, axis=1), idx
+
+    def save(self, path: str) -> None:
+        with open(path, "wb") as f:
+            np.save(f, self.vectors)
+
+    @classmethod
+    def load(cls, path: str) -> "_FlatIP":
+        with open(path, "rb") as f:
+            return cls(np.load(f))
+
+
+def _normalize(v: np.ndarray) -> np.ndarray:
+    v = np.asarray(v, dtype="float32")
+    norms = np.linalg.norm(v, axis=1, keepdims=True)
+    return v / np.maximum(norms, 1e-12)
+
+
+class _Embedder:
+    """Minimal .encode() wrapper over fastembed's TextEmbedding."""
+
+    def __init__(self, model_name: str):
+        from fastembed import TextEmbedding
+        self._model = TextEmbedding(
+            model_name=model_name,
+            cache_dir=os.environ.get("FASTEMBED_CACHE_PATH"),
+            threads=1,
+        )
+
+    # Small batches: ONNX Runtime keeps its peak allocation, and batch 32 of
+    # long chunks pushed the process from ~360 MB to ~660 MB (over 512 MB).
+    def encode(self, texts: List[str], batch_size: int = 4, **_: Any) -> np.ndarray:
+        vecs = list(self._model.embed(texts, batch_size=batch_size))
+        return np.asarray(vecs, dtype="float32")
+
+
+def _load_embedder(model_name: str) -> "_Embedder":
+    return _Embedder(model_name)
 
 from app.config import settings
 
@@ -754,8 +804,8 @@ class RAGService:
         self.top_k = settings.RAG_TOP_K
         self.similarity_threshold = settings.RAG_SIMILARITY_THRESHOLD
         
-        self.model: Optional[Any] = None  # SentenceTransformer
-        self.index: Optional[Any] = None  # faiss.Index
+        self.model: Optional[_Embedder] = None
+        self.index: Optional[_FlatIP] = None
         self.chunks: List[RAGChunk] = []
         self.initialized = False
     
@@ -764,14 +814,17 @@ class RAGService:
         # so the API keeps serving (and health checks pass) while this runs.
         try:
             logger.info("Initializing RAG service...")
-            self.model = await asyncio.to_thread(
-                lambda: _import_heavy()(self.embedding_model_name)
-            )
+            self.model = await asyncio.to_thread(_load_embedder, self.embedding_model_name)
             logger.info(f"Loaded embedding model: {self.embedding_model_name}")
             
+            loaded = False
             if os.path.exists(self.index_path) and os.path.exists(self.chunks_path):
-                await asyncio.to_thread(self._load_index_sync)
-            else:
+                try:
+                    await asyncio.to_thread(self._load_index_sync)
+                    loaded = self.index.ntotal == len(self.chunks)
+                except Exception as e:
+                    logger.warning(f"Could not load RAG index ({e}); rebuilding")
+            if not loaded:
                 await asyncio.to_thread(self._build_index_sync)
             
             self.initialized = True
@@ -782,13 +835,14 @@ class RAGService:
             self.chunks = self._get_fallback_chunks()
     
     def _load_index_sync(self):
-        self.index = faiss.read_index(self.index_path)
-        chunks_df = pd.read_csv(self.chunks_path)
+        self.index = _FlatIP.load(self.index_path)
+        with open(self.chunks_path, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
         with open(self.metadata_path, 'r') as f:
             metadata = json.load(f)
         
         self.chunks = []
-        for _, row in chunks_df.iterrows():
+        for row in rows:
             chunk_id = int(row['id'])
             self.chunks.append(RAGChunk(
                 id=chunk_id,
@@ -819,18 +873,17 @@ class RAGService:
         
         logger.info(f"Generating embeddings for {len(self.chunks)} chunks...")
         texts = [c.text for c in self.chunks]
-        embeddings = self.model.encode(texts, show_progress_bar=False, batch_size=32)
+        embeddings = self.model.encode(texts)
         
-        dimension = embeddings.shape[1]
-        self.index = faiss.IndexFlatIP(dimension)
-        faiss.normalize_L2(embeddings)
-        self.index.add(embeddings.astype('float32'))
+        self.index = _FlatIP(embeddings)
         
         os.makedirs(os.path.dirname(self.index_path), exist_ok=True)
-        faiss.write_index(self.index, self.index_path)
+        self.index.save(self.index_path)
         
-        chunks_df = pd.DataFrame([{'id': c.id, 'text': c.text} for c in self.chunks])
-        chunks_df.to_csv(self.chunks_path, index=False)
+        with open(self.chunks_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=["id", "text"])
+            writer.writeheader()
+            writer.writerows({"id": c.id, "text": c.text} for c in self.chunks)
         
         metadata = {str(c.id): c.metadata for c in self.chunks}
         with open(self.metadata_path, 'w') as f:
@@ -925,9 +978,7 @@ class RAGService:
         return results
     
     def _embed_and_search(self, query: str, k: int):
-        query_embedding = self.model.encode([query])
-        faiss.normalize_L2(query_embedding)
-        return self.index.search(query_embedding.astype('float32'), k)
+        return self.index.search(self.model.encode([query]), k)
 
     async def generate_answer(
         self,

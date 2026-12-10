@@ -4,26 +4,24 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 
-# CPU-only PyTorch first. Without this, sentence-transformers pulls the CUDA
-# build (~2.5 GB of NVIDIA libraries) that Railway can never use — slow builds,
-# slow deploys, slow cold starts.
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-
+# No PyTorch: embeddings run on fastembed/ONNX, which keeps the image small and
+# the process around 300 MB — inside a 512 MB free-tier instance.
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Bake the embedding model into the image so a cold start does not download it
-# from Hugging Face before RAG can serve.
-ENV HF_HOME=/app/.hf-cache
-RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
+ENV FASTEMBED_CACHE_PATH=/app/.fastembed-cache \
+    PYTHONUNBUFFERED=1
 
 COPY . .
 
-# Hugging Face Spaces run the container as uid 1000, not root: the RAG index
-# (written to ./data on first boot) and the model cache must be writable.
-RUN mkdir -p /app/data && chmod -R a+rwX /app/data /app/.hf-cache
+# Download the embedding model and build the RAG index at build time, so a
+# cold start (free instances sleep when idle) only loads files from disk.
+RUN python -c "import asyncio; from app.services.rag_service import RAGService; s = RAGService(); asyncio.run(s.initialize()); assert s.index is not None and s.index.ntotal > 0, 'RAG index build failed'; print('RAG index:', s.index.ntotal, 'chunks')"
+
+# Some hosts run the container as a non-root user.
+RUN chmod -R a+rwX /app/data /app/.fastembed-cache
 
 EXPOSE 8000
 
-# Railway injects $PORT; default to 8000 locally.
+# Hosts inject $PORT (Render: 10000); default to 8000 locally.
 CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]

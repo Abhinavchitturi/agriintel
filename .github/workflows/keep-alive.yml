@@ -58,13 +58,13 @@ jobs:
 
           echo "Supabase ping OK."
 
-      - name: Wake Railway backend
-        # Railway free-tier services can sleep independently of Supabase.
+      - name: Wake backend
+        # The backend (Render free tier) can sleep independently of Supabase.
         # Non-blocking: if the backend is down we still want the DB ping to count.
         continue-on-error: true
         run: |
-          curl -sS -f --max-time 60 \
-            https://agriintel-production-935f.up.railway.app/api/health \
+          curl -sS -f --max-time 90 \
+            "${{ vars.BACKEND_URL || 'https://agriintel-api.onrender.com' }}/api/health" \
             && echo "Backend awake." \
             || echo "Backend did not respond (Supabase ping above still succeeded)."
 

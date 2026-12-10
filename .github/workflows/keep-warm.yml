@@ -1,0 +1,24 @@
+name: Backend keep-warm
+
+# Render's free tier sleeps a web service after 15 minutes without traffic, and
+# waking it takes ~30s — a long wait for a farmer's first question. Free
+# instances get 750 hours/month, enough for one service running 24/7, so a
+# ping every 10 minutes keeps it awake at no cost.
+#
+# Set the backend URL once: Settings -> Secrets and variables -> Actions ->
+# Variables -> BACKEND_URL (e.g. https://agriintel-api.onrender.com).
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping backend health
+        run: |
+          curl -sS -f --max-time 90 \
+            "${{ vars.BACKEND_URL || 'https://agriintel-api.onrender.com' }}/api/health"

@@ -67,7 +67,7 @@ _rate_limit_store: Dict[str, list] = defaultdict(list)
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     if request.url.path.startswith("/api/chat") and request.method == "POST":
-        # Behind Railway's proxy (and Vercel's function) request.client.host is
+        # Behind the host's proxy (and Vercel's function) request.client.host is
         # the proxy, which put every user in one shared bucket. Use the first
         # X-Forwarded-For hop instead.
         fwd = request.headers.get("x-forwarded-for", "")

@@ -84,10 +84,16 @@ CONVERSATION CONTEXT: Use the full conversation history. If a location was menti
 
 LOCATION RULE: If no location appears anywhere in the current message OR conversation history, ask once before answering crop recommendations: "Which specific state or district are you farming in? I'll give you precise, location-tailored recommendations." Then wait.
 
-Language: Respond in the same language as the user's query (hi, te, ta, kn, mr, pa, or).
+Language: Respond in the language requested at the end of the user message; if none is requested, use the language of the query.
 
 CLOSING RULE: Never end with generic disclaimers like "consult local experts", "monitor conditions regularly", or "adjust the plan accordingly." The user is talking to an AI advisor for ongoing guidance — if follow-up is needed, end with a specific, actionable prompt like "Let me know when you reach the flowering stage and I'll update this plan" or "Ask me if you notice any unusual leaf color or pest signs."
 """
+
+
+LANGUAGE_NAMES = {
+    "en": "English", "hi": "Hindi", "te": "Telugu", "ta": "Tamil", "kn": "Kannada",
+    "mr": "Marathi", "pa": "Punjabi", "or": "Odia",
+}
 
 
 class GroqService:
@@ -176,6 +182,7 @@ class GroqService:
                 weather_data=weather_data if is_pro else free_weather,
                 plan=plan,
                 weather_already_shown=weather_repeated,
+                language=language,
             )
             messages.append({"role": "user", "content": user_content})
 
@@ -216,6 +223,7 @@ class GroqService:
         weather_data: Optional[Dict] = None,
         plan: str = "free",
         weather_already_shown: bool = False,
+        language: str = "en",
     ) -> str:
         parts = [f"User Query: {query}"]
 
@@ -260,6 +268,16 @@ class GroqService:
                 "Do not repeat info already given in the conversation. "
                 "If the user asks about a Pro feature (7-day forecast, NPK schedule, pest alerts, stage plans), "
                 "briefly acknowledge the limit and end with: 'For [feature], upgrade to Pro.'"
+            )
+
+        # The language picker used to be ignored: the model just mirrored the
+        # language the user typed in. Tell it explicitly, in native script.
+        lang_name = LANGUAGE_NAMES.get(language)
+        if lang_name and language != "en":
+            parts.append(
+                f"\nRespond entirely in {lang_name}, using {lang_name} script, even if the "
+                f"question above is written in English. Keep crop names, units and "
+                f"numbers easy to read."
             )
 
         return "\n".join(parts)
