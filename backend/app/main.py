@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 from collections import defaultdict
+import asyncio
 import logging
 import time
 from typing import Dict, Any
@@ -29,12 +30,18 @@ async def lifespan(app: FastAPI):
     app.state.weather_service = WeatherService()
     app.state.rag_service = RAGService()
 
-    await app.state.rag_service.initialize()
+    # Load the embedding model in the background: the API (and its health check)
+    # is up immediately; RAG search falls back to no context until it is ready.
+    rag_task = asyncio.create_task(app.state.rag_service.initialize())
 
-    logger.info("All services initialized successfully")
+    await app.state.groq_service.verify_models()
+
+    logger.info("Services started (RAG warming up in background)")
     yield
 
     logger.info("Shutting down...")
+    rag_task.cancel()
+    await app.state.weather_service.close()
 
 
 app = FastAPI(
@@ -60,7 +67,11 @@ _rate_limit_store: Dict[str, list] = defaultdict(list)
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     if request.url.path.startswith("/api/chat") and request.method == "POST":
-        client_ip = request.client.host if request.client else "unknown"
+        # Behind Railway's proxy (and Vercel's function) request.client.host is
+        # the proxy, which put every user in one shared bucket. Use the first
+        # X-Forwarded-For hop instead.
+        fwd = request.headers.get("x-forwarded-for", "")
+        client_ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown")
         now = time.time()
         window = settings.RATE_LIMIT_WINDOW
         limit = settings.RATE_LIMIT_REQUESTS

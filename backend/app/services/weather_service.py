@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import time
 from typing import Dict, Any, Optional, List
 import httpx
 from datetime import datetime, timedelta
@@ -12,7 +14,14 @@ class WeatherService:
     def __init__(self):
         self.api_key = settings.WEATHER_API_KEY
         self.base_url = settings.WEATHER_BASE_URL
-        self.client = httpx.AsyncClient(timeout=30.0)
+        # A farmer waiting on an answer should not wait 30s for weather; fall
+        # back to no/mock weather quickly instead.
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(6.0, connect=3.0))
+        # Location -> (expires_at, value). Weather barely changes in 10 minutes
+        # and coordinates never do, so most chat turns skip the API entirely.
+        self._weather_cache: Dict[str, tuple] = {}
+        self._geo_cache: Dict[str, Optional[tuple]] = {}
+        self._weather_ttl = 600.0
     
     async def get_current_weather(self, location: str) -> Dict[str, Any]:
         """Get current weather for a location"""
@@ -25,12 +34,15 @@ class WeatherService:
             url = f"{self.base_url}/weather"
             params = {"lat": lat, "lon": lon, "appid": self.api_key, "units": "metric"}
             
-            response = await self.client.get(url, params=params)
+            # Current conditions and forecast are independent — fetch together.
+            response, forecast = await asyncio.gather(
+                self.client.get(url, params=params),
+                self._get_forecast(lat, lon),
+            )
             if response.status_code != 200:
                 return await self._mock_weather(location)
             
             data = response.json()
-            forecast = await self._get_forecast(lat, lon)
             
             return self._format_weather(data, forecast, location)
             
@@ -50,26 +62,40 @@ class WeatherService:
     
     async def get_agricultural_weather(self, location: str) -> Dict[str, Any]:
         """Get weather with agricultural insights"""
+        key = location.strip().lower()
+        hit = self._weather_cache.get(key)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
         weather = await self.get_current_weather(location)
-        return {
+        result = {
             "location": location,
             "current": weather.get("current", {}),
             "forecast": weather.get("daily", []),
             "agricultural_insights": self._generate_ag_insights(weather.get("current", {}), weather.get("daily", [])),
             "recommendations": self._generate_recommendations(weather.get("current", {}), weather.get("daily", [])),
         }
+        if len(self._weather_cache) > 2000:
+            self._weather_cache.clear()
+        self._weather_cache[key] = (time.monotonic() + self._weather_ttl, result)
+        return result
     
     async def _geocode(self, location: str) -> Optional[tuple]:
         if not self.api_key:
             return None
+        key = location.strip().lower()
+        if key in self._geo_cache:
+            return self._geo_cache[key]
         try:
-            url = "http://api.openweathermap.org/geo/1.0/direct"
+            url = "https://api.openweathermap.org/geo/1.0/direct"
             params = {"q": location, "limit": 1, "appid": self.api_key}
             response = await self.client.get(url, params=params)
             if response.status_code == 200:
                 data = response.json()
-                if data:
-                    return (data[0]["lat"], data[0]["lon"])
+                coords = (data[0]["lat"], data[0]["lon"]) if data else None
+                if len(self._geo_cache) > 5000:
+                    self._geo_cache.clear()
+                self._geo_cache[key] = coords
+                return coords
         except Exception as e:
             logger.warning(f"Geocoding failed for {location}: {e}")
         return None

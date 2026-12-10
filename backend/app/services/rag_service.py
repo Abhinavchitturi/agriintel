@@ -1,3 +1,4 @@
+import asyncio
 import os
 import json
 import logging
@@ -7,8 +8,18 @@ from datetime import datetime
 
 import numpy as np
 import pandas as pd
-from sentence_transformers import SentenceTransformer
-import faiss
+# sentence_transformers (torch) and faiss take ~20s to import on a cold
+# container; they are imported lazily inside the background warm-up thread so
+# the API starts serving immediately.
+faiss = None  # set by _import_heavy()
+
+
+def _import_heavy():
+    global faiss
+    import faiss as _faiss
+    from sentence_transformers import SentenceTransformer
+    faiss = _faiss
+    return SentenceTransformer
 
 from app.config import settings
 
@@ -743,21 +754,25 @@ class RAGService:
         self.top_k = settings.RAG_TOP_K
         self.similarity_threshold = settings.RAG_SIMILARITY_THRESHOLD
         
-        self.model: Optional[SentenceTransformer] = None
-        self.index: Optional[faiss.Index] = None
+        self.model: Optional[Any] = None  # SentenceTransformer
+        self.index: Optional[Any] = None  # faiss.Index
         self.chunks: List[RAGChunk] = []
         self.initialized = False
     
     async def initialize(self):
+        # Model load and embedding are CPU-bound; keep them off the event loop
+        # so the API keeps serving (and health checks pass) while this runs.
         try:
             logger.info("Initializing RAG service...")
-            self.model = SentenceTransformer(self.embedding_model_name)
+            self.model = await asyncio.to_thread(
+                lambda: _import_heavy()(self.embedding_model_name)
+            )
             logger.info(f"Loaded embedding model: {self.embedding_model_name}")
             
             if os.path.exists(self.index_path) and os.path.exists(self.chunks_path):
-                await self._load_index()
+                await asyncio.to_thread(self._load_index_sync)
             else:
-                await self._build_index()
+                await asyncio.to_thread(self._build_index_sync)
             
             self.initialized = True
             logger.info(f"RAG service initialized with {len(self.chunks)} chunks")
@@ -766,7 +781,7 @@ class RAGService:
             self.initialized = True
             self.chunks = self._get_fallback_chunks()
     
-    async def _load_index(self):
+    def _load_index_sync(self):
         self.index = faiss.read_index(self.index_path)
         chunks_df = pd.read_csv(self.chunks_path)
         with open(self.metadata_path, 'r') as f:
@@ -782,7 +797,7 @@ class RAGService:
             ))
         logger.info(f"Loaded {len(self.chunks)} chunks from disk")
     
-    async def _build_index(self):
+    def _build_index_sync(self):
         documents = self._get_all_documents()
         
         self.chunks = []
@@ -804,7 +819,7 @@ class RAGService:
         
         logger.info(f"Generating embeddings for {len(self.chunks)} chunks...")
         texts = [c.text for c in self.chunks]
-        embeddings = self.model.encode(texts, show_progress_bar=True, batch_size=32)
+        embeddings = self.model.encode(texts, show_progress_bar=False, batch_size=32)
         
         dimension = embeddings.shape[1]
         self.index = faiss.IndexFlatIP(dimension)
@@ -885,14 +900,13 @@ class RAGService:
         return context, sources, len(results)
 
     async def search(self, query: str, top_k: Optional[int] = None, filters: Optional[Dict] = None) -> List[Tuple[RAGChunk, float]]:
-        if not self.initialized or not self.index or not self.model:
+        if not self.initialized:
+            return []  # still warming up — answer without RAG context
+        if not self.index or not self.model:
             return [(c, 0.5) for c in self.chunks[:top_k or self.top_k]]
         
         k = top_k or self.top_k
-        query_embedding = self.model.encode([query])
-        faiss.normalize_L2(query_embedding)
-        
-        scores, indices = self.index.search(query_embedding.astype('float32'), k)
+        scores, indices = await asyncio.to_thread(self._embed_and_search, query, k)
         
         results = []
         for score, idx in zip(scores[0], indices[0]):
@@ -910,6 +924,11 @@ class RAGService:
         
         return results
     
+    def _embed_and_search(self, query: str, k: int):
+        query_embedding = self.model.encode([query])
+        faiss.normalize_L2(query_embedding)
+        return self.index.search(query_embedding.astype('float32'), k)
+
     async def generate_answer(
         self,
         query: str,

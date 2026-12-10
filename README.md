@@ -94,7 +94,15 @@ The in-app "Upgrade to Pro" flow (`components/PaymentModal.tsx`) is a self-conta
    BACKEND_URL=http://localhost:8000
    ```
 
-3. **Set up the database** — run `supabase/schema.sql` in your Supabase SQL editor.
+3. **Set up the database** — run `supabase/schema.sql` in your Supabase SQL editor on a new
+   project. For an existing database, run only `supabase/migrations_2026_12_increment_usage.sql`.
+
+   Then in **Authentication → Email Templates → Confirm signup**, change the link to
+   ```
+   {{ .SiteURL }}/auth/confirmed?token_hash={{ .TokenHash }}&type=email
+   ```
+   and set **Authentication → URL Configuration → Site URL** to your deployed URL.
+   The default link points at `<ref>.supabase.co`, which Indian ISPs block (see below).
 
 4. **Install backend**
    ```bash
@@ -110,8 +118,8 @@ The in-app "Upgrade to Pro" flow (`components/PaymentModal.tsx`) is a self-conta
    GROQ_MODEL_FREE=llama-3.1-8b-instant
    GROQ_MODEL_PRO=llama-3.3-70b-versatile
    GROQ_MODEL_FASAL=llama-3.3-70b-versatile
-   GROQ_MODEL_VRIDDHI=deepseek-r1-distill-llama-70b
-   GROQ_MODEL_SAMRIDDHI=llama-3.1-70b-versatile
+   GROQ_MODEL_VRIDDHI=openai/gpt-oss-120b
+   GROQ_MODEL_SAMRIDDHI=qwen/qwen3.6-27b
    WEATHER_API_KEY=your-openweathermap-key
    SUPABASE_URL=https://your-project.supabase.co
    SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
@@ -165,6 +173,12 @@ from Postgres on every request rather than trusting a flag sent by the frontend.
 User data isolation is enforced by Postgres RLS policies rather than `WHERE user_id = ?` filters
 in application code. An application-level check fails open if a query is written incorrectly; an
 RLS policy fails closed, and the guarantee holds even for requests that bypass the API entirely.
+
+### The browser never talks to supabase.co directly
+`*.supabase.co` is blocked by Indian ISPs under a MeitY order (their DNS returns a block
+page), so sign-in, sign-up and every query failed for users in India. The browser client in
+`lib/supabase.ts` points at `/supabase` on our own origin, and `next.config.js` rewrites that
+to the real project server-side. Set `NEXT_PUBLIC_SUPABASE_DIRECT=true` to bypass the proxy.
 
 ### Free and Pro responses are shaped differently on purpose
 Free responses are capped near 200 tokens of plain text at temperature 0.3 — a farmer on a slow

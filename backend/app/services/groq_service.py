@@ -1,8 +1,7 @@
-import asyncio
 import logging
 import time
 from typing import Dict, Any, Optional, List
-from groq import Groq
+from groq import AsyncGroq
 from dataclasses import dataclass
 
 from app.config import settings
@@ -102,7 +101,22 @@ class GroqService:
             logger.warning("GROQ_API_KEY not set. Using mock responses.")
             self.client = None
         else:
-            self.client = Groq(api_key=self.api_key)
+            # Async client: no worker thread per request, real connection pooling.
+            self.client = AsyncGroq(api_key=self.api_key, timeout=45.0, max_retries=1)
+
+    async def verify_models(self) -> None:
+        """Log an error at startup if a configured model is no longer served by Groq."""
+        if not self.client:
+            return
+        configured = {"free": self.model_free, "pro": self.model_pro, **_get_pro_model_map()}
+        try:
+            available = {m.id for m in (await self.client.models.list()).data}
+        except Exception as exc:
+            logger.warning("Could not verify Groq models: %s", exc)
+            return
+        for tier, model_id in configured.items():
+            if model_id not in available:
+                logger.error("Groq model %r for tier %r is no longer available", model_id, tier)
 
     def _weather_already_mentioned(self, conversation_history: Optional[List[Dict[str, str]]]) -> bool:
         """Check if weather/temperature was already mentioned in prior assistant messages."""
@@ -167,8 +181,7 @@ class GroqService:
 
             start_time = time.time()
 
-            completion = await asyncio.to_thread(
-                self.client.chat.completions.create,
+            completion = await self.client.chat.completions.create(
                 model=model,
                 messages=messages,
                 max_tokens=max_tokens,
@@ -313,18 +326,5 @@ class GroqService:
             latency_ms=150.0 if plan == "free" else 450.0,
         )
 
-# backend/app/services/groq_service.py
-import logging
-log = logging.getLogger(__name__)
 
-async def verify_models(client, configured: dict[str, str]) -> None:
-    """Warn at startup if any configured model is no longer served by Groq."""
-    try:
-        available = {m.id for m in (await client.models.list()).data}
-    except Exception as exc:
-        log.warning("Could not verify Groq models: %s", exc)
-        return
-    for tier, model_id in configured.items():
-        if model_id not in available:
-            log.error("Groq model %r for tier %r is no longer available", model_id, tier)
 groq_service = GroqService()

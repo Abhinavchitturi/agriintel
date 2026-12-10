@@ -71,7 +71,7 @@ export async function getUsageFromDb(
     .select("count, window_start")
     .eq("user_id", userId)
     .eq("plan", plan)
-    .single()
+    .maybeSingle()
 
   if (error || !data) {
     return { count: 0, limit: model.requestLimit, resetInMinutes: model.resetHours * 60, canSend: true, percentage: 0 }
@@ -119,13 +119,27 @@ export async function incrementUsageInDb(
   const newCount = elapsed >= resetMs ? cost : (local?.count ?? 0) + cost
   _writeLocal(userId, plan, newCount, elapsed >= resetMs ? Date.now() : windowStart)
 
-  // Persist to Supabase (fire-and-forget from UX perspective)
+  // Persist to Supabase: single atomic RPC (see supabase/schema.sql).
+  const { data: dbCount, error: rpcError } = await supabase.rpc("increment_usage", {
+    p_plan: plan,
+    p_cost: cost,
+    p_reset_hours: model.resetHours,
+  })
+  if (!rpcError) {
+    if (typeof dbCount === "number") {
+      const cur = _readLocal(userId, plan)
+      _writeLocal(userId, plan, dbCount, cur?.windowStart ?? Date.now())
+    }
+    return
+  }
+
+  // Fallback for databases where the RPC has not been created yet.
   const { data: existing } = await supabase
     .from("usage")
     .select("count, window_start")
     .eq("user_id", userId)
     .eq("plan", plan)
-    .single()
+    .maybeSingle()
 
   if (!existing) {
     await supabase.from("usage").insert({

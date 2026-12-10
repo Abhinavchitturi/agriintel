@@ -20,7 +20,7 @@ def groq_with_key():
         mock_settings.GROQ_MODEL_FREE = "llama-3.1-8b-instant"
         mock_settings.GROQ_MODEL_PRO = "llama-3.3-70b-versatile"
         mock_settings.GROQ_TEMPERATURE = 0.3
-        with patch("app.services.groq_service.Groq"):
+        with patch("app.services.groq_service.AsyncGroq"):
             yield GroqService()
 
 

@@ -126,3 +126,38 @@ class TestChatEndpoint:
     def test_health_endpoint(self, client):
         resp = client.get("/api/health")
         assert resp.status_code == 200
+
+
+# ─── Pro bypass regression ────────────────────────────────────────────────────
+
+class TestProEnforcement:
+    def test_unverified_pro_claim_is_served_as_free(self, client, mock_groq_service, mock_rag_service):
+        """A client sending plan=pro without a valid token must not get Pro models or RAG."""
+        with patch("app.api.chat.settings") as s, \
+             patch("app.api.chat._verify_pro_via_supabase", AsyncMock(return_value=False)):
+            s.SUPABASE_URL = "https://test.supabase.co"
+            s.SUPABASE_SERVICE_ROLE_KEY = "test-key"
+            resp = client.post("/api/chat/", json={
+                "query": "Best fertilizer schedule for wheat in Punjab?",
+                "plan": "pro", "model_id": "vriddhi", "user_token": "forged",
+            })
+        assert resp.status_code == 200
+        kwargs = mock_groq_service.agricultural_query.call_args.kwargs
+        assert kwargs["plan"] == "free"
+        assert kwargs["model_id"] is None
+        assert kwargs["context"] is None
+        assert resp.json()["processing_mode"] == "free_basic"
+
+    def test_verified_pro_gets_pro_model(self, client, mock_groq_service):
+        with patch("app.api.chat.settings") as s, \
+             patch("app.api.chat._verify_pro_via_supabase", AsyncMock(return_value=True)):
+            s.SUPABASE_URL = "https://test.supabase.co"
+            s.SUPABASE_SERVICE_ROLE_KEY = "test-key"
+            resp = client.post("/api/chat/", json={
+                "query": "Best fertilizer schedule for wheat in Punjab?",
+                "plan": "pro", "model_id": "vriddhi", "user_token": "real",
+            })
+        assert resp.status_code == 200
+        kwargs = mock_groq_service.agricultural_query.call_args.kwargs
+        assert kwargs["plan"] == "pro"
+        assert kwargs["model_id"] == "vriddhi"
